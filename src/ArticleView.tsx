@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Fragment, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
   addRefs, countWords, dataSig, dropFloat, exportBlocks, isCyrillic, refsSorted, rich, sortRefs, formatQuote, fragKey, join, journalChanged, METHODS, moveFloat, numbers, putFloat, putText, resetJournal, resultsKey,
-  sectionsOf, split, themeTable, totalLimit, type Article, type Block, type Caret, type FigFloat, type Float, type Journal, type Method, type SectionConf, type TabFloat,
+  constituentTable, ownKey, sectionsOf, split, themeTable, totalLimit, type Article, type Block, type Caret, type FigFloat, type Float, type Journal, type Method, type SectionConf, type TabFloat,
 } from "./article";
 import { checkList } from "./apaCheck";
 import { audit, citeOf } from "./citations";
@@ -16,12 +16,19 @@ import { initialsOf, newId, type Note, type Private, type Shared } from "./model
 import { quote } from "./coding";
 import { codesByCategory, fragments, type Frag } from "./figures";
 import { applyDict } from "./text";
+import { dfaSig, overview } from "./dfa";
 import { Remark, type RemarkPatch } from "./Remarks";
 
 const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 const tableTitle = (v: TabFloat["variant"], supers: boolean, en: boolean) => v === "presence"
   ? (en ? "Presence of Themes Across Participants" : "Присутність тем в інтерв'ю учасників(ць)")
   : en ? (supers ? "Superordinate Themes, Themes, and Illustrative Quotes" : "Themes and Illustrative Quotes") : (supers ? "Супертеми, теми та ілюстративні цитати" : "Теми та ілюстративні цитати");
+/** The same for a table of the experience book's constituents. */
+const conTitle = (v: TabFloat["variant"], en: boolean) => v === "presence"
+  ? (en ? "Presence of Essential Constituents Across Participants" : "Присутність сутнісних складників в описах учасників(ць)")
+  : v === "variations" ? (en ? "Essential Constituents and Their Empirical Variations Across Participants" : "Сутнісні складники та їхні емпіричні варіації в учасників(ць)")
+  : en ? "Essential Constituents and Illustrative Quotes" : "Сутнісні складники та ілюстративні цитати";
+const CON_VARIANTS: [TabFloat["variant"], string][] = [["variations", "Варіації за учасниками(цями)"], ["themes", "Складники й цитати"], ["presence", "Матриця присутності"]];
 
 /** Text with *italics*. */
 const Rich = (p: { text: string }) => <>{rich(p.text).map((x, i) => (x.i ? <i key={i}>{x.text}</i> : <Fragment key={i}>{x.text}</Fragment>))}</>;
@@ -54,7 +61,7 @@ function PrintDoc(props: { blocks: Block[]; en: boolean }) {
         if (b.k === "p") return <p key={i} className={b.indent ? "pind" : ""}>{b.text}</p>;
         if (b.k === "quote") return <blockquote key={i}>{b.text}</blockquote>;
         const f = b.k === "fig" ? b.f : b.t;
-        const wide = b.k === "fig" ? b.f.landscape : wideTable(b.head.length);
+        const wide = b.k === "fig" ? b.f.landscape : wideTable(b.head.length, b.t.variant);
         return (
           <div key={i} className={"pfloat" + (b.brk ? " pbreak" : "") + (wide ? " pwide" : "")}>
             <p className="apanum">{b.label}</p>
@@ -164,10 +171,22 @@ export default function ArticleView(props: {
   const label = (f: Float) => (f.kind === "fig" ? (en ? "Figure" : "Рисунок") : en ? "Table" : "Таблиця");
   const setFloat = (id: string, f: Float) => edit({ ...latest.current, floats: { ...latest.current.floats, [id]: f } });
   const levels = props.shared.levels ?? LEVELS[props.method] ?? LEVELS[""];
-  const buildRows = (t: Omit<TabFloat, "rows" | "cols" | "n" | "sig">) => ({ ...t, ...themeTable(props.shared, t, fragText, isVoice, lang), sig } as TabFloat);
-  const insertTable = () => {
+  // Tables of the experience book's constituents are built from the book, not from the coding.
+  const book = props.shared.dfa?.on ? props.shared.dfa : null;
+  const repsOf = (iv: string) => props.priv.originals[iv] ?? [];
+  const dsig = useMemo(() => dfaSig(props.shared.dfa, props.shared.interviews), [props.shared.dfa, props.shared.interviews]);
+  const across = useMemo(() => (book ? overview(book, [...props.shared.interviews].sort((a, b) => a.n - b.n), repsOf, props.priv.dict) : null),
+    [book, props.shared.interviews, props.priv.originals, props.priv.dict]);
+  const hasCons = !!across && Object.values(across.uses).some((u) => u.length);
+  const sigOf = (f: Float) => (f.kind === "tab" && f.source === "dfa" ? dsig : sig);
+  const buildRows = (t: Omit<TabFloat, "rows" | "cols" | "n" | "sig">) => (t.source === "dfa"
+    ? { ...t, ...constituentTable(props.shared, t, repsOf, props.priv.dict, lang), sig: dsig }
+    : { ...t, ...themeTable(props.shared, t, fragText, isVoice, lang), sig }) as TabFloat;
+  const insertTable = (source?: "dfa") => {
     const supers = props.shared.supers.length > 0;
-    const t = buildRows({ kind: "tab", variant: "themes", title: tableTitle("themes", supers, en), note: "", showPeople: fmt === "ІФА", showQuote: true, names: {}, picks: {} });
+    const t = buildRows(source
+      ? { kind: "tab", source, variant: "variations", title: conTitle("variations", en), note: "", showPeople: true, showQuote: true, names: {}, picks: {}, own: {} }
+      : { kind: "tab", variant: "themes", title: tableTitle("themes", supers, en), note: "", showPeople: fmt === "ІФА", showQuote: true, names: {}, picks: {} });
     t.note = en ? `N = ${t.n}. Participant names are pseudonyms; names and places in quotes have been replaced.` : `N = ${t.n}. Псевдоніми учасників(ць) змінено; імена й назви місць у цитатах замінено.`;
     const id = newId(), r = putFloat(draft, keys, caret.current, id, t);
     edit(r.article);
@@ -189,9 +208,11 @@ export default function ArticleView(props: {
     latest.current = next; setDraft(next);
     props.undoable(`${label(f)} ${nums.get(id)} прибрано зі статті; посилання на ${f.kind === "fig" ? "нього" : "неї"} тепер «?».`, before, next);
   };
-  const candidates = (cat: string) => {
-    const codes = new Set(props.shared.codes.filter((c) => c.cat === cat).map((c) => c.id));
-    return fragments(props.shared.apps.filter((a) => codes.has(a.code))).filter(isVoice).map((f) => ({ f, q: fragText(f) })).filter((x) => x.q);
+  /** Quotes to choose from for a row: fragments of the theme's codes, or the units of the constituent. */
+  const candidates = (t: TabFloat, row: string): { k: string; iv: string; q: string }[] => {
+    if (t.source === "dfa") return (across?.uses[row] ?? []).filter((u) => u.text).map((u) => ({ k: u.unit.id, iv: u.iv, q: u.text }));
+    const codes = new Set(props.shared.codes.filter((c) => c.cat === row).map((c) => c.id));
+    return fragments(props.shared.apps.filter((a) => codes.has(a.code))).filter(isVoice).map((f) => ({ k: fragKey(f), iv: f.iv, q: fragText(f) })).filter((x) => x.q);
   };
 
   const blocks = useMemo(() => exportBlocks(draft, fmt, levels.mid), [draft, fmt, levels.mid]);
@@ -341,7 +362,7 @@ export default function ArticleView(props: {
   // Called as functions, not mounted as components: a component declared here would be new on every render and lose the cursor.
   function FloatView(fp: { id: string; f: Float }) {
     const { id, f } = fp, n = nums.get(id), ro = props.readOnly;
-    const changed = f.sig !== sig;
+    const changed = f.sig !== sigOf(f), fromBook = f.kind === "tab" && f.source === "dfa";
     return (
       <div className="artfloat" id={`fl-${id}`}>
         <div className="apapage">
@@ -368,8 +389,8 @@ export default function ArticleView(props: {
         )}
         {changed && !ro && (
           <div className="warnline row" style={{ gap: 10 }}>
-            <span className="grow">Кодування змінилося після вставлення: {f.kind === "fig" ? "рисунок" : "таблиця"} показує дані на той момент.</span>
-            <button className="btn sm" onClick={() => (f.kind === "fig" ? props.openFigure(id) : setFloat(id, buildRows(f)))}>Оновити за поточним кодуванням</button>
+            <span className="grow">{fromBook ? "Досвідна книга змінилася" : "Кодування змінилося"} після вставлення: {f.kind === "fig" ? "рисунок" : "таблиця"} показує дані на той момент.</span>
+            <button className="btn sm" onClick={() => (f.kind === "fig" ? props.openFigure(id) : setFloat(id, buildRows(f)))}>{fromBook ? "Оновити за досвідною книгою" : "Оновити за поточним кодуванням"}</button>
           </div>
         )}
       </div>
@@ -379,17 +400,26 @@ export default function ArticleView(props: {
   function TableView(tp: { id: string; t: TabFloat }) {
     const { id, t } = tp, ro = props.readOnly;
     const set = (p: Partial<TabFloat>) => setFloat(id, { ...t, ...p });
-    const theme = en ? "Theme" : levels.mid;
+    const dfa = t.source === "dfa";
+    const theme = dfa ? (en ? "Constituent" : "Складник") : en ? "Theme" : levels.mid;
     const supers = t.rows.some((r) => r.sup);
-    const width = t.variant === "presence" ? t.cols.length + 2 : 1 + +t.showPeople + +t.showQuote;
+    const width = t.variant === "presence" ? t.cols.length + 2 : t.variant === "variations" ? t.cols.length + 1 : 1 + +t.showPeople + +t.showQuote;
     let last: string | undefined = "\u0000";
-    const name = (rid: string, nm: string) => (ro ? nm : <input className="apain" value={t.names[rid] ?? nm} onChange={(e) => set({ names: { ...t.names, [rid]: e.target.value }, rows: t.rows.map((r) => (r.id === rid ? { ...r, name: e.target.value } : r)) })} aria-label="Назва теми" />);
+    const name = (rid: string, nm: string) => (ro ? nm : <input className="apain" value={t.names[rid] ?? nm} onChange={(e) => set({ names: { ...t.names, [rid]: e.target.value }, rows: t.rows.map((r) => (r.id === rid ? { ...r, name: e.target.value } : r)) })} aria-label={dfa ? "Назва складника" : "Назва теми"} />);
+    const title = (v: TabFloat["variant"]) => (dfa ? conTitle(v, en) : tableTitle(v, props.shared.supers.length > 0, en));
+    const variants: [TabFloat["variant"], string][] = dfa ? CON_VARIANTS : [["themes", "Теми й цитати"], ["presence", "Матриця присутності"]];
+    // A variation worded by the researcher is kept through «Оновити»; emptied — it comes back from the book.
+    const setVar = (rid: string, i: number, text: string) => {
+      const key = ownKey(rid, t.ivs?.[i] ?? String(i)), own = { ...t.own };
+      if (text.trim()) own[key] = text; else delete own[key];
+      set({ own, rows: t.rows.map((r) => (r.id === rid ? { ...r, vars: t.cols.map((_, n) => (n === i ? text : r.vars?.[n] ?? "")) } : r)) });
+    };
     return (
       <div className="stack" style={{ gap: 8 }}>
         {!ro && (
           <div className="row tabctl" style={{ gap: "6px 14px" }}>
             <div className="seg" role="group" aria-label="Вигляд таблиці">
-              {(["themes", "presence"] as const).map((v) => <button key={v} aria-pressed={t.variant === v} onClick={() => set({ variant: v, ...(t.title === tableTitle(t.variant, props.shared.supers.length > 0, en) ? { title: tableTitle(v, props.shared.supers.length > 0, en) } : {}) })}>{v === "themes" ? "Теми й цитати" : "Матриця присутності"}</button>)}
+              {variants.map(([v, label]) => <button key={v} aria-pressed={t.variant === v} onClick={() => set({ variant: v, ...(t.title === title(t.variant) ? { title: title(v) } : {}) })}>{label}</button>)}
             </div>
             {t.variant === "themes" && <>
               <label className="check"><input type="checkbox" checked={t.showPeople} onChange={(e) => set({ showPeople: e.target.checked })} /><span>Учасники(ці)</span></label>
@@ -397,12 +427,14 @@ export default function ArticleView(props: {
             </>}
           </div>
         )}
-        {!ro && fmt === "РТА" && (t.showPeople || t.variant === "presence") && <span className="small">У рефлексивному ТА кількість учасників(ць) не є мірилом важливості теми (Браун і Кларк) — подумайте, чи потрібен цей стовпець.</span>}
-        {!ro && t.variant === "presence" && t.cols.length >= 10 && <span className="small accent">Таблиця широка: в експорті буде на альбомній сторінці.</span>}
+        {!ro && !dfa && fmt === "РТА" && (t.showPeople || t.variant === "presence") && <span className="small">У рефлексивному ТА кількість учасників(ць) не є мірилом важливості теми (Браун і Кларк) — подумайте, чи потрібен цей стовпець.</span>}
+        {!ro && wideTable(width, t.variant) && <span className="small accent">Таблиця широка: в експорті буде на альбомній сторінці.</span>}
+        {!ro && t.variant === "variations" && <span className="small">У клітинці — як складник виявляється в цього(ї) учасника(ці): остання трансформація його(її) одиниць, а якщо її ще немає — слова учасника(ці) в лапках. Текст можна переписати стисло; ваш варіант збережеться й після оновлення, а стерте поле знову заповниться з досвідної книги.</span>}
         <table className="apatable">
           <thead><tr>
             <th>{theme}</th>
             {t.variant === "presence" ? <>{t.cols.map((c, i) => <th key={i}>{c}</th>)}<th>{en ? "Total" : "Разом"}</th></>
+              : t.variant === "variations" ? t.cols.map((c, i) => <th key={i}>{c}</th>)
               : <>{t.showPeople && <th>{en ? "Participants" : "Учасники(ці)"}</th>}{t.showQuote && <th>{en ? "Illustrative quote" : "Ілюстративна цитата"}</th>}</>}
           </tr></thead>
           <tbody>
@@ -413,13 +445,19 @@ export default function ArticleView(props: {
               return [head, (
                 <tr key={r.id}>
                   <td>{name(r.id, r.name)}</td>
-                  {t.variant === "presence" ? <>{(r.cells ?? []).map((c, i) => <td key={i} className="mid">{c ? "✓" : ""}</td>)}<td className="mid">{r.people.length}</td></> : <>
+                  {t.variant === "presence" ? <>{(r.cells ?? []).map((c, i) => <td key={i} className="mid">{c ? "✓" : ""}</td>)}<td className="mid">{r.people.length}</td></>
+                    : t.variant === "variations" ? t.cols.map((c, i) => (
+                      <td key={i}>{ro ? (r.vars?.[i]?.trim() || "—") : (
+                        <textarea className="apain apavar" rows={1} ref={grow} onInput={(e) => grow(e.currentTarget)} value={r.vars?.[i] ?? ""} placeholder="—" aria-label={`${r.name}: ${c}`}
+                          onChange={(e) => setVar(r.id, i, e.target.value)} onBlur={(e) => { if (!e.target.value.trim() && (r.cells?.[i] ?? 0) > 0) setFloat(id, buildRows({ ...t, own: Object.fromEntries(Object.entries(t.own ?? {}).filter(([k]) => k !== ownKey(r.id, t.ivs?.[i] ?? String(i)))) })); }} />
+                      )}</td>
+                    )) : <>
                     {t.showPeople && <td>{r.people.join(", ")} ({r.people.length} {en ? "of" : "з"} {t.n})</td>}
                     {t.showQuote && <td>{r.quote ?? "—"}{!ro && <> <button className="link" style={{ fontSize: 12, fontFamily: "var(--sans)" }} onClick={() => setPicking(choose ? null : `${id}|${r.id}`)}>{choose ? "Закрити" : "Обрати цитату"}</button></>}
                       {choose && (
-                        <div className="stack qpick" role="radiogroup" aria-label={`Цитата для теми «${r.name}»`}>
-                          {candidates(r.id).map(({ f: fr, q }) => {
-                            const iv = ivOf(fr.iv)!, k = fragKey(fr);
+                        <div className="stack qpick" role="radiogroup" aria-label={`Цитата для ${dfa ? "складника" : "теми"} «${r.name}»`}>
+                          {candidates(t, r.id).map(({ k, iv: ivId, q }) => {
+                            const iv = ivOf(ivId)!;
                             return (
                               <label key={k} className="check">
                                 <input type="radio" name={`pick-${id}-${r.id}`} checked={r.pick === k} onChange={() => {
@@ -439,7 +477,7 @@ export default function ArticleView(props: {
             })}
           </tbody>
         </table>
-        {!t.rows.length && <span className="small">Тем ще немає: об'єднайте коди в категорії на вкладці «Кодування».</span>}
+        {!t.rows.length && <span className="small">{dfa ? "Складників з одиницями ще немає: віднесіть сенсові одиниці до складників у досвідній книзі." : "Тем ще немає: об'єднайте коди в категорії на вкладці «Кодування»."}</span>}
       </div>
     );
   }
@@ -540,8 +578,10 @@ export default function ArticleView(props: {
           <div className="row" style={{ gap: 10 }}>
             <button className={"btn sm" + (quotes ? " primary" : "")} aria-expanded={quotes} onClick={() => setQuotes(!quotes)} disabled={!props.shared.apps.length}
               title={props.shared.apps.length ? undefined : "Цитати з'являться, коли закодуєте хоча б один фрагмент"}>Цитати з кодування{quotes ? " ▸" : " ◂"}</button>
-            <button className="btn sm" onMouseDown={(e) => e.preventDefault()} onClick={insertTable} disabled={!props.shared.cats.length}
+            <button className="btn sm" onMouseDown={(e) => e.preventDefault()} onClick={() => insertTable()} disabled={!props.shared.cats.length}
               title={props.shared.cats.length ? undefined : "Таблиця будується з категорій (тем) вкладки «Кодування»"}>↳ Вставити таблицю тем</button>
+            {book && <button className="btn sm" onMouseDown={(e) => e.preventDefault()} onClick={() => insertTable("dfa")} disabled={!hasCons}
+              title={hasCons ? undefined : "Таблиця будується зі складників досвідної книги, до яких віднесено сенсові одиниці"}>↳ Вставити таблицю складників</button>}
             <button className="btn sm quiet" onClick={() => { flush(); props.toAnalysis(); }} disabled={!props.shared.apps.length}>Рисунок з візуального аналізу →</button>
           </div>
           {(quotes || placed) && <span className="small">{placed || `Поставте курсор у тексті розділу й натисніть «Вставити» біля цитати. Без курсора цитата піде в кінець розділу «${nameOf(resultsKey(keys))}».`}</span>}

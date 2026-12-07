@@ -22,7 +22,7 @@ export async function saveDocx(a: Article, method: Method, mid: string): Promise
       blocks.push({ k: "fig", label: b.label, title: b.f.title, note_label: noteLabel, note: b.f.note, img: images.length - 1,
         w_emu: Math.round(b.f.w * EMU_PER_IN), h_emu: Math.round(b.f.h * EMU_PER_IN), landscape: b.f.landscape, brk: b.brk });
     } else if (b.k === "tab") {
-      blocks.push({ k: "tab", label: b.label, title: b.t.title, note_label: noteLabel, note: b.t.note, head: b.head, rows: b.rows, landscape: wideTable(b.head.length), brk: b.brk });
+      blocks.push({ k: "tab", label: b.label, title: b.t.title, note_label: noteLabel, note: b.t.note, head: b.head, rows: b.rows, landscape: wideTable(b.head.length, b.t.variant), brk: b.brk });
     } else blocks.push(b);
   }
   const file = path.toLowerCase().endsWith(".docx") ? path : path + ".docx";
@@ -30,8 +30,11 @@ export async function saveDocx(a: Article, method: Method, mid: string): Promise
   return file.split(/[\\/]/).pop()!;
 }
 
-/** A presence matrix of 10+ participants (12+ columns) goes on a landscape page. */
-export const wideTable = (cols: number) => cols >= 12;
+/**
+ * A presence matrix of 10+ participants (12+ columns) goes on a landscape page; so does a table of empirical
+ * variations of 4+ participants (5+ columns): its cells are sentences, not ticks.
+ */
+export const wideTable = (cols: number, variant?: string) => cols >= (variant === "variations" ? 5 : 12);
 
 /** Every figure as «Рисунок N.png» (300 dpi) and «Рисунок N.svg» in a folder; returns how many. */
 export async function saveFigures(a: Article, method: Method): Promise<number> {

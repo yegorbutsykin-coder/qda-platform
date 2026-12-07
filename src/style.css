@@ -421,3 +421,24 @@ textarea.arttext { width: 100%; resize: none; overflow: hidden; font-size: 14px;
 .dfatable td textarea { width: 100%; min-width: 200px; font-size: 13px; line-height: 1.5; }
 .dfatable tr.on td { background: rgba(212, 80, 28, 0.06); }
 .stepname { height: 30px; font-size: 13px; font-weight: 600; min-width: 140px; }
+/* The experience book: constituents of a unit, the constituents with their units, the structures. */
+.dfatable .concol { min-width: 190px; max-width: 260px; }
+.contag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--accent); border-radius: 3px; background: #fff; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.contag button { flex: none; width: 18px; height: 18px; border: 0; border-radius: 2px; background: transparent; font-size: 13px; line-height: 1; color: var(--muted); }
+.contag button:hover, .contag button:focus-visible { background: var(--accent); color: #fff; }
+.link.conadd { min-height: 24px; font-size: 12px; }
+.conlist { gap: 6px; padding: 8px; background: var(--panel); border: 1px solid var(--line2); }
+.conlist .input { height: 32px; min-width: 0; font-size: 13px; padding: 0 8px; }
+.dfastruct { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: 24px; align-items: start; }
+.dfastruct > aside { position: sticky; top: 12px; }
+@media (max-width: 1040px) { .dfastruct { grid-template-columns: minmax(0, 1fr); } .dfastruct > aside { position: static; } }
+.con { gap: 8px; }
+.conname { height: 34px; font-size: 14px; font-weight: 600; }
+.link.conmove { min-height: 20px; width: 20px; text-decoration: none; }
+.conuses summary { font-size: 12px; color: var(--muted); cursor: pointer; }
+.conuse { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.5; }
+.link.inline { min-height: 0; font-size: 12px; }
+.sitread { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
+.sitfield { max-width: 900px; }
+.apavar { min-width: 120px; min-height: 1.8em; }
+.apatable td:first-child > input.apain { min-width: 13em; }

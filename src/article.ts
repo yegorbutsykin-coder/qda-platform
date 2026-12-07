@@ -1,6 +1,8 @@
 // Stage 5: the article — sections by method (APA 7 and JARS–Qual), word counts, quotes, figures and tables.
 import type { Shared } from "./model";
 import { fragments, type Frag } from "./figures";
+import { overview } from "./dfa";
+import type { DictEntry } from "./text";
 
 export type Method = "ІФА" | "Дескр." | "РТА";
 /** One section as the journal wants it; empty fields take the method's default. */
@@ -11,11 +13,18 @@ export type FigFloat = {
   kind: "fig"; title: string; note: string; svg: string; w: number; h: number; landscape: boolean; bw: boolean;
   tool: string; ivs: string[]; whose: string; stripBy?: "code" | "cat"; sig: string;
 };
-export type TabRow = { sup?: string; id: string; name: string; people: string[]; quote?: string; pick?: string; cells?: number[] };
-/** The table of themes (supers → categories), as it was when built; own names and picked quotes survive «Оновити». */
+/** `vars`: in a table of constituents — each participant's empirical variation, one per column. */
+export type TabRow = { sup?: string; id: string; name: string; people: string[]; quote?: string; pick?: string; cells?: number[]; vars?: string[] };
+/**
+ * The table of themes (supers → categories) or, with `source: "dfa"`, of the experience book's essential
+ * constituents, as it was when built; own names, picked quotes and rewritten variations survive «Оновити».
+ */
 export type TabFloat = {
-  kind: "tab"; variant: "themes" | "presence"; title: string; note: string; showPeople: boolean; showQuote: boolean;
+  kind: "tab"; variant: "themes" | "presence" | "variations"; title: string; note: string; showPeople: boolean; showQuote: boolean;
   cols: string[]; n: number; rows: TabRow[]; names: Record<string, string>; picks: Record<string, string>; sig: string;
+  source?: "dfa";
+  /** Constituents: the interviews behind the columns, and the variations the researcher worded ("constituent|interview"). */
+  ivs?: string[]; own?: Record<string, string>;
 };
 export type Float = FigFloat | TabFloat;
 /** One source of the reference list; *between asterisks* is italics. */
@@ -221,9 +230,45 @@ export function themeTable(s: Shared, t: Omit<TabFloat, "rows" | "cols" | "n" | 
   return { rows, cols: ivs.map((x) => x.card.pseudonym), n: ivs.length };
 }
 
+export const ownKey = (row: string, iv: string) => `${row}|${iv}`;
+
+/**
+ * Rows of the table of constituents, in the book's order (a constituent no unit expresses yet is left out):
+ * who has it; an illustrative quote — the unit picked, or the shortest one of three words and more (the participant's
+ * words, with replacements); each participant's empirical variation — the researcher's own wording, or the last
+ * transformations of that participant's units (a unit not transformed yet stands in the participant's words).
+ */
+export function constituentTable(
+  s: Pick<Shared, "interviews" | "dfa">, t: Pick<TabFloat, "names" | "picks" | "own">, repsOf: (iv: string) => { role: string | null; text: string }[], dict: DictEntry[], lang: "uk" | "en",
+): Pick<TabFloat, "rows" | "cols" | "n" | "ivs"> {
+  const ivs = [...s.interviews].sort((a, b) => a.n - b.n), d = s.dfa;
+  const o = d ? overview(d, ivs, repsOf, dict) : null;
+  const said = (q: string) => (lang === "en" ? `“${q}”` : `«${q}»`);
+  const rows: TabRow[] = [];
+  for (const c of d?.cons ?? []) {
+    const uses = o!.uses[c.id];
+    if (!uses.length) continue;
+    const of = (iv: string) => uses.filter((u) => u.iv === iv);
+    const cands = uses.filter((u) => u.text);
+    const best = cands.find((u) => u.unit.id === t.picks[c.id])
+      ?? [...cands].sort((a, b) => (countWords(a.text) >= 3 ? 0 : 1) - (countWords(b.text) >= 3 ? 0 : 1) || a.text.length - b.text.length)[0];
+    const iv = best && ivs.find((x) => x.id === best.iv);
+    rows.push({
+      id: c.id, name: t.names[c.id]?.trim() || c.name, people: ivs.filter((x) => of(x.id).length).map((x) => x.card.pseudonym),
+      ...(best && iv ? { quote: formatQuote(best.text, iv.card.pseudonym, iv.n, lang).text.replace(/^> /, ""), pick: best.unit.id } : {}),
+      cells: ivs.map((x) => of(x.id).length),
+      vars: ivs.map((x) => t.own?.[ownKey(c.id, x.id)]?.trim() || of(x.id).map((u) => u.last || (u.text ? said(u.text) : "")).filter(Boolean).join(" ")),
+    });
+  }
+  return { rows, cols: ivs.map((x) => x.card.pseudonym), n: ivs.length, ivs: ivs.map((x) => x.id) };
+}
+
 /** A table as rows of plain cells, the same on screen, in Word and in print. */
 export function tableCells(t: TabFloat, en: boolean, mid: string): { head: string[]; rows: { cells: string[]; group: boolean }[] } {
-  const theme = en ? "Theme" : mid;
+  const theme = t.source === "dfa" ? (en ? "Constituent" : "Складник") : en ? "Theme" : mid;
+  if (t.variant === "variations") {
+    return { head: [theme, ...t.cols], rows: t.rows.map((r) => ({ cells: [r.name, ...t.cols.map((_, i) => r.vars?.[i]?.trim() || "—")], group: false })) };
+  }
   if (t.variant === "presence") {
     return { head: [theme, ...t.cols, en ? "Total" : "Разом"], rows: t.rows.map((r) => ({ cells: [r.name, ...(r.cells ?? []).map((c) => (c ? "✓" : "")), String(r.people.length)], group: false })) };
   }

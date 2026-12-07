@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { addCon, addCut, addStep, emptyDfa, setTr, toggleCon } from "./dfa";
+import { constituentTable, ownKey, tableCells, type TabFloat } from "./article";
+import { wideTable } from "./exportArticle";
 import { addRefs, countWords, dropFloat, exportBlocks, refsSorted, rich, sortRefs, formatQuote, insertAt, join, moveFloat, numbers, putFloat, putText, settle, split, type Block, type Float, journalChanged, resetJournal, sectionDef, sectionsOf, type Article } from "./article";
 
 describe("article", () => {
@@ -139,5 +142,60 @@ describe("reference list", () => {
   it("exported after the text from a new page, before tables and figures at the end", () => {
     const b = exportBlocks({ title: "Т", texts: { intro: "Текст." }, refs: [{ id: "1", text: "Бойко, О. (2019)." }, { id: "2", text: " " }] }, "РТА", "Тема");
     expect(b.slice(-2)).toEqual([{ k: "h1", text: "Список літератури", brk: true }, { k: "ref", text: "Бойко, О. (2019)." }]);
+  });
+});
+
+describe("table of constituents (the experience book)", () => {
+  const texts: Record<string, { role: string | null; text: string }[]> = {
+    a: [{ role: "i", text: "Що ви відчули?" }, { role: "p", text: "Спершу страх. Потім порожнечу." }, { role: "p", text: "Далі я чекала Андрія щовечора." }],
+    b: [{ role: "p", text: "Я не знав, де він. Чекав." }],
+  };
+  const card = (pseudonym: string) => ({ pseudonym, age: "", gender: "", date: "", values: {}, consent: true });
+  const interviews = [{ id: "b", n: 2, card: card("Остап"), replicas: [], added: 0 }, { id: "a", n: 1, card: card("Марта"), replicas: [], added: 0 }];
+  const dict = [{ id: "d", kind: "name", from: ["Андрій"], to: "[чоловік]", caps: true, scope: "all" }] as never;
+  const book = () => {
+    let d = addStep(addCut(addCut(emptyDfa(), "a", 1, 14, texts.a, "a2", "me"), "a", 2, 0, texts.a, "a3", "me"));
+    d = addCut(d, "b", 0, 19, texts.b, "b2", "me");
+    d = addCon(addCon(addCon(d, "k1", "Страх"), "k2", "Очікування"), "k3", "Ще без одиниць");
+    d = toggleCon(toggleCon(toggleCon(toggleCon(d, "a:start", "k1"), "a3", "k2"), "b2", "k2"), "b:start", "k2");
+    d = setTr(setTr(d, "a3", 0, "Каже, що чекала."), "a3", 1, "Живе очікуванням повернення.");
+    return setTr(d, "b2", 0, "Чекає.");
+  };
+  const build = (t: Partial<TabFloat> = {}) => constituentTable({ interviews, dfa: book() }, { names: {}, picks: {}, ...t }, (iv) => texts[iv], dict, "uk");
+
+  it("rows are constituents with units, columns — participants in interview order", () => {
+    const t = build();
+    expect(t.cols).toEqual(["Марта", "Остап"]);
+    expect(t.ivs).toEqual(["a", "b"]);
+    expect(t.rows.map((r) => [r.name, r.people, r.cells])).toEqual([["Страх", ["Марта"], [1, 0]], ["Очікування", ["Марта", "Остап"], [1, 2]]]);
+  });
+  it("a variation is the last transformation; an untransformed unit stands in the participant's words", () => {
+    const t = build();
+    expect(t.rows[0].vars).toEqual(["«Спершу страх.»", ""]);
+    expect(t.rows[1].vars).toEqual(["Живе очікуванням повернення.", "«Я не знав, де він.» Чекає."]);
+  });
+  it("the researcher's own wording of a variation and own names survive rebuilding", () => {
+    const t = build({ own: { [ownKey("k2", "b")]: "Чекає, не знаючи.", [ownKey("k1", "b")]: "  " }, names: { k1: "Первинний страх" } });
+    expect(t.rows[1].vars![1]).toBe("Чекає, не знаючи.");
+    expect(t.rows[0].vars![1]).toBe("");
+    expect(t.rows[0].name).toBe("Первинний страх");
+  });
+  it("the quote is the picked unit, else the shortest of three words and more, with replacements", () => {
+    expect(build().rows[1].quote).toBe("«Я не знав, де він» (Остап, інтерв'ю 02).");
+    expect(build().rows[1].pick).toBe("b:start");
+    expect(build({ picks: { k2: "a3" } }).rows[1].quote).toBe("«Далі я чекала [чоловік] щовечора» (Марта, інтерв'ю 01).");
+  });
+  it("as plain cells: variations, quotes, presence", () => {
+    const base = { kind: "tab", title: "", note: "", showPeople: true, showQuote: true, names: {}, picks: {}, sig: "", source: "dfa", ...build() } as Omit<TabFloat, "variant">;
+    expect(tableCells({ ...base, variant: "variations" }, false, "Аспект")).toEqual({ head: ["Складник", "Марта", "Остап"], rows: [
+      { cells: ["Страх", "«Спершу страх.»", "—"], group: false }, { cells: ["Очікування", "Живе очікуванням повернення.", "«Я не знав, де він.» Чекає."], group: false }] });
+    expect(tableCells({ ...base, variant: "themes" }, true, "Аспект").head).toEqual(["Constituent", "Participants", "Illustrative quote"]);
+    expect(tableCells({ ...base, variant: "themes" }, false, "Аспект").rows[0].cells).toEqual(["Страх", "Марта (1 з 2)", "«Спершу страх» (Марта, інтерв'ю 01)."]);
+    expect(tableCells({ ...base, variant: "presence" }, false, "Аспект")).toEqual({ head: ["Складник", "Марта", "Остап", "Разом"], rows: [
+      { cells: ["Страх", "✓", "", "1"], group: false }, { cells: ["Очікування", "✓", "✓", "2"], group: false }] });
+  });
+  it("without a book the table is empty; a table of variations turns landscape from four participants", () => {
+    expect(constituentTable({ interviews }, { names: {}, picks: {} }, () => [], [], "uk").rows).toEqual([]);
+    expect([wideTable(4, "variations"), wideTable(5, "variations"), wideTable(11, "presence"), wideTable(12)]).toEqual([false, true, false, true]);
   });
 });

@@ -12,8 +12,11 @@ import { asMethod, emptyArticle, numbers, putFloat, sectionsOf, type Caret, type
 import { RemarksView, Remark, type RemarkPatch, type RemarkRow } from "./Remarks";
 import { updateCopy } from "./exchange";
 import CodingSheet, { type CodingActions, type EditActions, type UnitsMode } from "./CodingSheet";
-import { addCut, addStep, dropStep, emptyDfa, removeCut, setTr, startId, stepUsed, unitsOf, type Dfa, type Unit } from "./dfa";
-import { DfaTable, UnitList } from "./Experience";
+import {
+  addCon, addCut, addStep, consOf, dropCon, dropInterview, dropStep, emptyDfa, findCon, moveCon, overview, patchCon, removeCut, setSituated, setTr, stepUsed, toggleCon,
+  unitsOf, type Dfa, type Unit,
+} from "./dfa";
+import { DfaTable, UnitList, type BookTab } from "./Experience";
 import Codebook from "./Codebook";
 import CodesPanel from "./CodesPanel";
 import { dropReplica, newCodesByInterview, nextColor, noteParts, saturationAt, quote, remapApps, sharedFragments, splitReplica, statuses, type App, type Code } from "./coding";
@@ -128,6 +131,7 @@ export default function ProjectView(props: { id: string; me: Person & { id: stri
   // Descriptive phenomenological analysis: what a click in the transcript marks, and the unit open in the book.
   const [markUnits, setMarkUnits] = useState(true);
   const [unitFocus, setUnitFocus] = useState<string | null>(null);
+  const [bookTab, setBookTab] = useState<BookTab>("units");
   const [focus, setFocus] = useState<string | null>(null);
   const [underlines, setUnderlines] = useState(true);
   const [leftTab, setLeftTab] = useState<"iv" | "codes">("iv");
@@ -409,11 +413,7 @@ export default function ProjectView(props: { id: string; me: Person & { id: stri
     const rest = Object.fromEntries(Object.entries(priv.originals).filter(([k]) => k !== iv!.id));
     const next = shared.interviews.filter((x) => x.id !== iv!.id);
     const notes = Object.fromEntries(Object.entries(shared.notes).filter(([k]) => !k.startsWith(iv!.id + ":")));
-    const d = shared.dfa;
-    const dfa = d && (() => {
-      const gone = new Set([startId(iv!.id), ...d.cuts.filter((c) => c.iv === iv!.id).map((c) => c.id)]);
-      return { ...d, cuts: d.cuts.filter((c) => c.iv !== iv!.id), tr: Object.fromEntries(Object.entries(d.tr).filter(([k]) => !gone.has(k))) };
-    })();
+    const dfa = shared.dfa && dropInterview(shared.dfa, iv!.id);
     undoable(`Інтерв'ю ${pad(iv!.n)} · ${iv!.card.pseudonym} видалено.`, { ...shared, interviews: next, apps: shared.apps.filter((a) => a.iv !== iv!.id), notes, ...(dfa ? { dfa } : {}) },
       { ...priv, originals: rest, dict: priv.dict.filter((d) => d.scope !== iv!.id) });
     setSel(next[0]?.id ?? "");
@@ -531,12 +531,17 @@ export default function ProjectView(props: { id: string; me: Person & { id: stri
     add: (rep, s0) => setDfa(addCut(dfa, iv.id, rep, s0, ivReps, newId(), me)),
     remove: (cut) => {
       const u = units.find((x) => x.id === cut);
-      undoable(`Межу перед одиницею ${u?.n ?? ""} прибрано: одиниця злилася з попередньою${dfa.tr[cut]?.some((t) => t.trim()) ? ", її трансформації дописано до попередньої" : ""}.`,
+      undoable(`Межу перед одиницею ${u?.n ?? ""} прибрано: одиниця злилася з попередньою${dfa.tr[cut]?.some((t) => t.trim()) ? ", її трансформації дописано до попередньої" : ""}${consOf(dfa, cut).length ? "; складники перейшли до неї" : ""}.`,
         { ...shared, dfa: removeCut(dfa, iv.id, ivReps, cut) }, priv);
     },
     pick: (u) => setUnitFocus(u),
   } : undefined;
-  const toUnit = (u: Unit) => { setView("main"); setMarkUnits(true); setUnitFocus(u.id); setTarget(u.parts[0].rep); };
+  // From the book into the transcript: the unit is opened there, and «← Назад» leads back to the book.
+  const toUnitIn = (ivId: string, u: Unit) => {
+    if (view === "dfa") setBack({ view, label: "досвідної книги" });
+    setSel(ivId); setView("main"); setMarkUnits(true); setUnitFocus(u.id); setTarget(u.parts[0].rep);
+  };
+  const toUnit = (u: Unit) => toUnitIn(iv!.id, u);
   const toggleDfa = (on: boolean) => {
     setDfa({ ...(shared.dfa ?? emptyDfa()), on });
     setMarkUnits(on);
@@ -545,7 +550,17 @@ export default function ProjectView(props: { id: string; me: Person & { id: stri
   const bookProps = dfa && iv ? {
     dfa, units, reps: ivReps, dict: priv.dict, iv: iv.id, ro: !!copy, focus: unitFocus, pick: setUnitFocus,
     setTr: (u: string, k: number, t: string) => setDfa(setTr(dfa, u, k, t)), toText: toUnit,
+    toggleCon: (u: string, con: string) => setDfa(toggleCon(dfa, u, con)),
+    // A new name makes a constituent; a name already in the list means that one. With a unit — the unit goes under it.
+    newCon: (name: string, u?: string) => {
+      const had = findCon(dfa, name), id = had?.id ?? newId(), d = had ? dfa : addCon(dfa, id, name);
+      const next = u && d.cons?.some((c) => c.id === id) && !consOf(d, u).includes(id) ? toggleCon(d, u, id) : d;
+      if (next !== dfa) setDfa(next);
+    },
   } : null;
+  // Across all descriptions: the units under every constituent (only while the book is open).
+  const ivOrder = [...shared.interviews].sort((a, b) => a.n - b.n);
+  const across = view === "dfa" && dfa ? overview(dfa, ivOrder, (id) => priv.originals[id] ?? [], priv.dict) : null;
 
   /** The transcript as on screen (with replacements, or the original) into a Word file. */
   async function exportWord() {
@@ -957,13 +972,22 @@ export default function ProjectView(props: { id: string; me: Person & { id: stri
       {view === "main" && shared.interviews.length > 0 && (
         <Codebook people={shared.people} codes={shared.codes} apps={shared.apps} focus={focus} setFocus={setFocus}
           book={unitMode && bookProps ? { title: "Досвідна книга", chip: `Досвідна книга · ${units.length} ${units.length % 10 === 1 && units.length % 100 !== 11 ? "одиниця" : [2, 3, 4].includes(units.length % 10) && ![12, 13, 14].includes(units.length % 100) ? "одиниці" : "одиниць"}`,
-            body: <UnitList {...bookProps} openTable={() => setView("dfa")} /> } : undefined}
+            body: <UnitList {...bookProps} openTable={() => { setBookTab("units"); setView("dfa"); }} /> } : undefined}
           rename={(id, name) => patchCode(id, { name })} recolor={(id, color) => patchCode(id, { color })}
           setNote={(id, note) => patchCode(id, { note })} remove={removeCode} showFragments={(id) => { setFocus(id); setView("frags"); }} />
       )}
 
       {view === "dfa" && bookProps && dfa && (
         <DfaTable {...bookProps} interviews={shared.interviews} setIv={(id) => { setSel(id); setUnitFocus(null); }} onBack={() => setView("main")}
+          tab={bookTab} setTab={setBookTab} uses={across?.uses ?? {}} free={across?.free ?? {}}
+          total={Object.fromEntries(Object.entries(across?.units ?? {}).map(([k, v]) => [k, v.length]))}
+          patchCon={(id, p) => setDfa(patchCon(dfa, id, p))} moveCon={(id, dir) => setDfa(moveCon(dfa, id, dir))}
+          dropCon={(id) => {
+            const c = dfa.cons?.find((x) => x.id === id), n = across?.uses[id]?.length ?? 0;
+            undoable(`Складник «${c?.name ?? ""}» видалено${n ? `; позначку знято з одиниць: ${n}` : ""}.`, { ...shared, dfa: dropCon(dfa, id) }, priv);
+          }}
+          setStructure={(text) => setDfa({ ...dfa, structure: text })} setSituated={(text) => setDfa(setSituated(dfa, iv!.id, text))}
+          toUnit={toUnitIn} toArticle={() => setView("article")}
           renameStep={(k, name) => setDfa({ ...dfa, steps: dfa.steps.map((x, i) => (i === k ? name : x)) })} addStep={() => setDfa(addStep(dfa))}
           dropStep={(k) => (stepUsed(dfa, k)
             ? undoable(`Крок «${dfa.steps[k]}» прибрано разом із записаним у ньому.`, { ...shared, dfa: dropStep(dfa, k) }, priv)
